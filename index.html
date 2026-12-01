@@ -17,7 +17,7 @@
   --forest:#1E3B2F; --cream:#F3EEE3;
   --bg:#F7F3EA; --surface:#FFFDF8; --line:#DED6C4;
   --fg:#1E2B24; --muted:#56655B; --sage:#5F7863; --accent:#A44C17; --accent-soft:#F1E1D2;
-  --chip:#EAE3D3; --target:#FBEFE3;
+  --chip:#EAE3D3; --target:#FBEFE3; --hl:#F6D588; --hl-fg:#1E2B24;
   --display:'Cormorant Garamond', Georgia, 'Times New Roman', serif;
   --body:'Jost', 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
 }
@@ -25,13 +25,13 @@
   :root:not([data-theme="light"]){
     --bg:#13201A; --surface:#1A2A22; --line:#2E4237;
     --fg:#ECE6D8; --muted:#A9B5AA; --sage:#9DB4A0; --accent:#E08A4E; --accent-soft:#3A2A1F;
-    --chip:#22352B; --target:#2A2B20; color-scheme:dark;
+    --chip:#22352B; --target:#2A2B20; --hl:#E9C46A; --hl-fg:#1B2219; color-scheme:dark;
   }
 }
 :root[data-theme="dark"]{
   --bg:#13201A; --surface:#1A2A22; --line:#2E4237;
   --fg:#ECE6D8; --muted:#A9B5AA; --sage:#9DB4A0; --accent:#E08A4E; --accent-soft:#3A2A1F;
-  --chip:#22352B; --target:#2A2B20; color-scheme:dark;
+  --chip:#22352B; --target:#2A2B20; --hl:#E9C46A; --hl-fg:#1B2219; color-scheme:dark;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth; scroll-padding-top:calc(env(safe-area-inset-top,0px) + 12px)}
@@ -92,6 +92,7 @@ nav.chips.searching .search{padding-bottom:16px}
 main a{color:var(--accent)}
 .more{font-size:14px; color:var(--muted); margin:18px 0 0}
 .more button{font:inherit; color:var(--accent); background:none; border:0; padding:0; text-decoration:underline; cursor:pointer}
+mark.hl{background:var(--hl); color:var(--hl-fg); border-radius:3px; padding:0 2px; margin:0 -2px; -webkit-box-decoration-break:clone; box-decoration-break:clone}
 .mast a{color:var(--cream); text-decoration-color:#D97B3A}
 </style>
 </head>
@@ -902,7 +903,7 @@ main a{color:var(--accent)}
 <a class="totop" href="#sections">↑ All sections</a>
 
 <script>
-/* Guide search: filters the cards as you type. Extra words per card catch synonyms; add a line here when you add a card. */
+/* Guide search: filters the cards as you type and highlights the searched words in the cards it shows. Extra words per card catch synonyms; add a line here when you add a card. */
 (function(){
   var KW = {
     checkout:'check in checkin check out arrival arrive arriving leave leaving departure depart time times early late',
@@ -972,6 +973,42 @@ main a{color:var(--accent)}
   var strong = cards.map(function(c){ var h = c.querySelector('h3'); return ' ' + norm((h ? h.textContent : '') + ' ' + (KW[c.id] || '')) + ' '; });
   var more = document.getElementById('moreres'), moreBtn = more.querySelector('button');
   var showAll = false;
+  /* Highlighting: wraps each word that starts with a search term in <mark class="hl">, using the same rules as hit(). */
+  var TOK = /check[\s\-\u2010-\u2015]?(?:in|out)(?![A-Za-z0-9])|wi[\s\-\u2010-\u2015]?fi(?![A-Za-z0-9])|[A-Za-z0-9\u00C0-\u024F]+/gi;
+  function clearMarks(){
+    [].slice.call(document.querySelectorAll('main mark.hl')).forEach(function(m){
+      var p = m.parentNode;
+      p.replaceChild(document.createTextNode(m.textContent), m);
+      p.normalize();
+    });
+  }
+  function wordHit(w, t){
+    if (t.length < 2) return w === t;
+    if (w.indexOf(t) === 0) return true;
+    return t.length > 3 && t.slice(-1) === 's' && w.indexOf(t.slice(0, -1)) === 0;
+  }
+  function markCard(card, terms){
+    var tw = document.createTreeWalker(card, NodeFilter.SHOW_TEXT, null), nodes = [], nd;
+    while ((nd = tw.nextNode())) nodes.push(nd);
+    nodes.forEach(function(node){
+      var text = node.nodeValue, frag = null, last = 0, m;
+      TOK.lastIndex = 0;
+      while ((m = TOK.exec(text))) {
+        var w = norm(m[0]).trim();
+        if (!terms.some(function(t){ return wordHit(w, t); })) continue;
+        if (!frag) frag = document.createDocumentFragment();
+        if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        var mk = document.createElement('mark');
+        mk.className = 'hl';
+        mk.textContent = m[0];
+        frag.appendChild(mk);
+        last = m.index + m[0].length;
+      }
+      if (!frag) return;
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      node.parentNode.replaceChild(frag, node);
+    });
+  }
   function run(){
     var terms = norm(input.value).split(' ').filter(function(t){ return t && STOP.indexOf(' ' + t + ' ') < 0; });
     var active = terms.length > 0;
@@ -981,7 +1018,8 @@ main a{color:var(--accent)}
     var nWeak = weak.filter(Boolean).length, nBest = best.filter(Boolean).length;
     var useBest = active && !showAll && nBest > 0 && nBest < nWeak;
     var shown = useBest ? best : weak, n = 0;
-    cards.forEach(function(c, i){ c.hidden = !shown[i]; if (shown[i]) n++; });
+    clearMarks();
+    cards.forEach(function(c, i){ c.hidden = !shown[i]; if (shown[i]) { n++; if (active) markCard(c, terms); } });
     heads.forEach(function(h){
       var el = h.nextElementSibling, any = false;
       while (el && el.tagName !== 'H2') { if (el.matches('section.dev') && !el.hidden) { any = true; break; } el = el.nextElementSibling; }
